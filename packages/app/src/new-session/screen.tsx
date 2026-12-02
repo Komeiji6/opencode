@@ -11,7 +11,7 @@ import { useComposerCommands } from "@/composer/commands"
 import { createMountedSession } from "@/runtime/plugin/mounted-session"
 import { createPanelSidebar, createRegion } from "@/runtime/plugin/panels"
 import { createPaneDrag } from "@/runtime/plugin/pane-drag"
-import { PluginLinks, PluginSlot } from "@/runtime/plugin/render"
+import { createWebLinks, PluginLinks, PluginSlot } from "@/runtime/plugin/render"
 import { SideRegion } from "@/runtime/plugin/side-region"
 import { usePluginAttachment } from "@/runtime/plugin/host-apis"
 import { createSessionScreenLayout } from "@/session/screen-layout"
@@ -45,6 +45,8 @@ export default function NewSessionPage(props: { draftId: string }) {
     isChild: () => false,
     draft: true,
   })
+  // Link handling for the rest of the screen, as on a session; each cached timeline provides its own for its session.
+  createWebLinks(mounted.view)
 
   const sidebar = createPanelSidebar()
 
@@ -141,8 +143,21 @@ export default function NewSessionPage(props: { draftId: string }) {
       if (!ready) return
 
       // Search projects opened this draft; the picker returns focus to the composer when it closes.
-      if (layout.draft.projectSearch.take(props.draftId)) location()
-      else model.restoreFocus()
+      if (layout.draft.projectSearch.take(props.draftId)) {
+        location()
+
+        return
+      }
+
+      const selection = tabs.takeDraftSelection(props.draftId)
+
+      if (selection) {
+        model.restoreFocus(selection.start, selection.end)
+
+        return
+      }
+
+      model.restoreFocus()
     }),
   )
   createEffect(() => {

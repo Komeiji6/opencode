@@ -32,11 +32,21 @@ export const useSessionLayout = () => {
   const tabs = useTabs()
   const { params, draft, sessionID, sessionKey, workspaceKey } = useSessionKey()
   const serverSDK = useServerSDK()
+  const location = useWorkspaceLocation()
 
   const currentTab = createMemo(() => {
     if (params.id) return tabs.sessionTab(ServerConnection.key(serverSDK.server), params.id)
 
     return draft()
+  })
+
+  const panelKey = createMemo(() => {
+    const tab = currentTab()
+    // A session tab goes by its own id, a child route's root; a draft by the id it reserved, which its Session keeps
+    // on promotion, so both keep one strip.
+    const id = tab ? tab.sessionId : params.id
+
+    return SessionStateKey.from(serverSDK.scope, SessionRouteKey.fromRoute(base64Encode(location().directory), id))
   })
 
   const regions = {
@@ -63,7 +73,8 @@ export const useSessionLayout = () => {
 
       return tab && tabKey(tab)
     }),
-    tabs: createMemo(() => layout.tabs(sessionKey)),
+    // A child session shows its root session's panels, so both keep one strip.
+    tabs: createMemo(() => layout.tabs(panelKey)),
     view: createMemo(() => layout.view(sessionKey, regions)),
   }
 }

@@ -11,6 +11,7 @@ import { BlobStore } from "@opencode/core/blob-store"
 import { KV } from "@opencode/core/kv"
 import { VideoGeneration } from "@opencode/core/video-generation"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
+import { SessionSchema } from "@opencode/core/session/schema"
 import { VideoID, type VideoJob } from "@opencode/schema/generate"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
@@ -19,6 +20,7 @@ import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Global } from "@opencode/util/global"
 import { offlineModels } from "./fixture/models"
 import { tmpdirScoped } from "./fixture/tmpdir"
+import { advance } from "./lib/clock"
 import { it } from "./lib/effect"
 import { eventually } from "./lib/eventually"
 
@@ -85,10 +87,11 @@ it.effect("keeps video jobs across restarts and forgets them a day after they fi
   Effect.gen(function* () {
     const dir = (yield* tmpdirScoped("opencode-generation-")).path
     const state = provider()
+    const sessionID = SessionSchema.ID.create()
     const first = yield* Effect.gen(function* () {
       const generations = yield* VideoGeneration.Service
       const done = yield* generations.start({ model, prompt: "a cat" })
-      const slow = yield* generations.start({ model, prompt: "a snail" })
+      const slow = yield* generations.start({ model, prompt: "a snail" }, { sessionID, name: "snail.mp4" })
       state.status.set("remote_1", { status: "completed" })
       const job = yield* settled(done.id)
       if (job.status !== "completed") throw new Error(`expected completed, got ${job.status}`)
@@ -103,12 +106,21 @@ it.effect("keeps video jobs across restarts and forgets them a day after they fi
 
     yield* Effect.gen(function* () {
       const generations = yield* VideoGeneration.Service
+      const blobs = yield* BlobStore.Service
       expect(yield* generations.get(first.job.id)).toEqual(first.job)
       state.status.set("remote_2", { status: "completed" })
       expect(yield* settled(first.slow)).toMatchObject({ status: "completed" })
+      expect((yield* blobs.list({ sessionID })).data).toMatchObject([
+        { sessionID, name: "snail-1.mp4" },
+        { sessionID, name: "snail.mp4" },
+      ])
 
       yield* TestClock.adjust("25 hours")
-      yield* eventually(records, (page) => page.entries.length === 0)
+      // A poll already past its clock read when the day passes removes nothing, so keep advancing until one does.
+      yield* eventually(
+        TestClock.adjust("5 seconds").pipe(Effect.andThen(records)),
+        (page) => page.entries.length === 0,
+      )
       expect(yield* generations.get(first.job.id).pipe(Effect.flip)).toMatchObject({
         _tag: "VideoGeneration.NotFoundError",
       })
@@ -126,7 +138,8 @@ it.effect("waits for a job to finish and cancels a running one", () =>
       const slow = yield* generations.start({ model, prompt: "a snail" })
       const waiting = yield* generations.wait(done.id).pipe(Effect.forkChild({ startImmediately: true }))
       state.status.set("remote_1", { status: "completed" })
-      yield* settled(done.id)
+      // Advance until the waiter itself is done: it can read "running" and only then sleep, after the job finishes.
+      yield* advance(() => waiting.pollUnsafe() !== undefined)
       expect(yield* Fiber.join(waiting)).toMatchObject({ id: done.id, status: "completed", blobs: [{}, {}] })
 
       yield* generations.cancel(slow.id)
